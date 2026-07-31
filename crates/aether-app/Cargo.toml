@@ -1,0 +1,35 @@
+[package]
+name = "aether-app"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+x11 = []
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+ahash = { version = "0.8.6", features = ["no-rng"] }
+alacritty_terminal.workspace = true
+bitflags = "2.10"
+copypasta = { version = "0.10.2", default-features = false }
+crossbeam-channel.workspace = true
+crossfont = "0.8.1"
+directories.workspace = true
+glutin = { version = "0.32.2", default-features = false, features = ["egl", "wgl"] }
+log.workspace = true
+regex.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-width = "0.2"
+winit = { version = "0.30.9", default-features = false, features = ["rwh_06", "serde"] }
+
+[build-dependencies]
+gl_generator = "0.14"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.1"
+objc2-app-kit = { version = "0.3.1", default-features = false, features = ["std", "NSColorSpace", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.1", default-features = false, features = ["std", "NSLocale", "NSString", "NSUserDefaults"] }

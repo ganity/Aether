@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/aether-core", "crates/aether-app"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85.0"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+alacritty_terminal = { git = "https://github.com/alacritty/alacritty", rev = "852e971cddfabe222d2d5bcda466e130f53af207" }
+crossbeam-channel = "0.5.16"
+directories = "6.0.0"
+glob = "0.3.4"
+home = "=0.5.11"
+log = "0.4"
+polling = "3.11"
+regex = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.12"
+thiserror = "2.0.19"
+toml = "0.9"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "=2.5.2"
+
+[profile.release]
+lto = "thin"
+debug = 1
+incremental = false

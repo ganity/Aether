@@ -1,0 +1,3 @@
+Source: adapted from the same Alacritty pinned terminal behavior references as vt fixtures.
+Original project: https://github.com/alacritty/alacritty
+Purpose: benchmark-only terminal workload fixture.

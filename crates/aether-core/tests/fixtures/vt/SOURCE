@@ -1,0 +1,3 @@
+Source: adapted from Alacritty terminal behavior tests on commit 852e971cddfabe222d2d5bcda466e130f53af207.
+Original project: https://github.com/alacritty/alacritty
+Purpose: focused VT compatibility fixtures for Aether.
