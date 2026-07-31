@@ -62,7 +62,7 @@ impl Default for TerminalConfig {
         Self {
             scrollback_lines: 10_000,
             font_family: "Menlo".into(),
-            font_size: 13,
+            font_size: 15,
         }
     }
 }
@@ -235,6 +235,7 @@ mod tests {
         let config = AppConfig::default();
 
         assert_eq!(config.terminal.scrollback_lines, 10_000);
+        assert_eq!(config.terminal.font_size, 15);
         assert_eq!(config.theme.opacity_percent, 100);
         assert_eq!(config.ssh.server_alive_interval_secs, 15);
         assert_eq!(config.ssh.server_alive_count_max, 3);

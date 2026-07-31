@@ -30,6 +30,7 @@ pub enum WorkspaceAction {
     ActivatePane(PaneId),
     SplitActive(Axis),
     SplitActiveWith(SessionSpec, Axis),
+    CloseTab(TabId),
     ClosePane(PaneId),
     ResizeSplit { path: Vec<usize>, ratio: f32 },
     ResizeActive(Direction),
@@ -84,6 +85,7 @@ impl Workspace {
                 self.split_active_with(spec, axis)?
             }
             WorkspaceAction::SplitActiveWith(spec, axis) => self.split_active_with(spec, axis)?,
+            WorkspaceAction::CloseTab(tab) => self.close_tab(tab)?,
             WorkspaceAction::ClosePane(pane) => self.close_pane(pane)?,
             WorkspaceAction::ResizeSplit { path, ratio } => self.resize_split(path, ratio)?,
             WorkspaceAction::ResizeActive(direction) => self.resize_active(direction)?,
@@ -400,6 +402,42 @@ impl Workspace {
         Ok(effect)
     }
 
+    fn close_tab(&mut self, tab: TabId) -> Result<WorkspaceEffect, AetherError> {
+        let tab_index = self
+            .tab_index(tab)
+            .ok_or_else(|| AetherError::Layout(format!("tab {tab:?} not found")))?;
+        let panes = self.tabs[tab_index].root.leaves();
+        let was_active_tab = self.active_tab == tab;
+        let mut effect = WorkspaceEffect {
+            sessions_to_stop: panes.clone(),
+            save_snapshot: true,
+            ..WorkspaceEffect::default()
+        };
+
+        for pane in panes {
+            self.panes.remove(&pane);
+        }
+        self.tabs.remove(tab_index);
+
+        if self.tabs.is_empty() {
+            let replacement = self.open_tab(SessionSpec::Local(self.default_local_spec.clone()));
+            merge_effect(&mut effect, replacement);
+            return Ok(effect);
+        }
+
+        if was_active_tab {
+            let next_index = tab_index.min(self.tabs.len() - 1);
+            let next_tab = self.tabs[next_index].id;
+            let activation = self.activate_tab_internal(next_tab)?;
+            effect
+                .panes_to_resize
+                .extend(self.tabs[next_index].root.leaves());
+            merge_effect(&mut effect, activation);
+        }
+
+        Ok(effect)
+    }
+
     fn resize_split(
         &mut self,
         path: Vec<usize>,
@@ -528,6 +566,35 @@ mod tests {
             &workspace.active_pane().unwrap().spec,
             SessionSpec::Local(_)
         ));
+    }
+
+    #[test]
+    fn closing_tab_stops_all_of_its_panes_and_activates_neighbor() {
+        let mut workspace = Workspace::with_local_shell(local_spec("/bin/zsh"));
+        let first_tab = workspace.active_tab;
+        workspace.apply(WorkspaceAction::NewLocalTab).unwrap();
+        let closing_tab = workspace.active_tab;
+        workspace
+            .apply(WorkspaceAction::SplitActive(Axis::Horizontal))
+            .unwrap();
+        let closing_panes = workspace.active_tab().unwrap().root.leaves();
+
+        let effect = workspace
+            .apply(WorkspaceAction::CloseTab(closing_tab))
+            .unwrap();
+
+        assert_eq!(workspace.tabs.len(), 1);
+        assert_eq!(workspace.active_tab, first_tab);
+        assert!(
+            closing_panes
+                .iter()
+                .all(|pane| effect.sessions_to_stop.contains(pane))
+        );
+        assert!(
+            closing_panes
+                .iter()
+                .all(|pane| !workspace.panes.contains_key(pane))
+        );
     }
 
     #[test]

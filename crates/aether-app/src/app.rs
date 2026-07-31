@@ -344,12 +344,13 @@ impl AetherApp {
 
     fn window_geometry(&self) -> Option<UiGeometry> {
         let window = self.window.as_ref()?;
-        Some(UiGeometry::compute(
+        Some(UiGeometry::compute_with_tabs(
             Size::new(
                 window.inner_size().width as f32,
                 window.inner_size().height as f32,
             ),
             self.ssh_drawer_open,
+            self.workspace.tabs.len(),
         ))
     }
 
@@ -783,7 +784,7 @@ impl AetherApp {
         if button == MouseButton::Left && state == ElementState::Pressed {
             if let Some(target) = self
                 .window_geometry()
-                .and_then(|geometry| geometry.hit_target(x, y))
+                .and_then(|geometry| geometry.hit_target(x, y, self.workspace.tabs.len()))
             {
                 match target {
                     ChromeTarget::OpenConfigDirectory => {
@@ -792,8 +793,21 @@ impl AetherApp {
                     ChromeTarget::NewTab => {
                         self.perform_shortcut(ShortcutAction::NewLocalTab)?;
                     }
-                    ChromeTarget::CloseActive => {
-                        self.perform_shortcut(ShortcutAction::CloseActive)?;
+                    ChromeTarget::ActivateTab(index) => {
+                        if let Some(tab) = self.workspace.tabs.get(index) {
+                            self.apply_workspace_action(WorkspaceAction::ActivateTab(tab.id))?;
+                        }
+                    }
+                    ChromeTarget::CloseTab(index) => {
+                        if let Some(tab) = self.workspace.tabs.get(index) {
+                            self.apply_workspace_action(WorkspaceAction::CloseTab(tab.id))?;
+                        }
+                    }
+                    ChromeTarget::SplitHorizontal => {
+                        self.perform_shortcut(ShortcutAction::SplitHorizontal)?;
+                    }
+                    ChromeTarget::SplitVertical => {
+                        self.perform_shortcut(ShortcutAction::SplitVertical)?;
                     }
                     ChromeTarget::ToggleSshDrawer => {
                         self.perform_shortcut(ShortcutAction::ToggleSshDrawer)?;
@@ -1520,7 +1534,11 @@ impl AetherApp {
             .active_pane()
             .and_then(|pane| pane_rects.get(&pane.id).copied())
         {
-            scene.extend(active_pane_scene(active, self.theme.cursor));
+            scene.extend(active_pane_scene(
+                active,
+                self.theme.palette[4],
+                pane_rects.len(),
+            ));
         }
 
         for (pane, rect) in pane_rects {
@@ -1539,7 +1557,7 @@ impl AetherApp {
         }
 
         if let Some((x, y)) = self.cursor_position {
-            if let Some(target) = geometry.hit_target(x, y) {
+            if let Some(target) = geometry.hit_target(x, y, self.workspace.tabs.len()) {
                 scene.extend(tooltip_scene(
                     geometry,
                     target,
@@ -2400,41 +2418,15 @@ fn disconnect_reason_detail(reason: &DisconnectReason) -> String {
     }
 }
 
-fn active_pane_scene(rect: Rect, color: crate::render::content::Rgb) -> UiScene {
-    if rect.width <= 0.0 || rect.height <= 0.0 {
+fn active_pane_scene(rect: Rect, color: crate::render::content::Rgb, pane_count: usize) -> UiScene {
+    if pane_count <= 1 || rect.width <= 0.0 || rect.height <= 0.0 {
         return UiScene::default();
     }
 
     let mut scene = UiScene::default();
-    let thickness = SPLIT_DIVIDER_WIDTH.max(1.0);
-    scene.push_block(Rect::new(rect.x, rect.y, rect.width, thickness), color, 1.0);
+    let thickness = SPLIT_DIVIDER_WIDTH.max(2.0);
     scene.push_block(
-        Rect::new(
-            rect.x,
-            rect.y + rect.height - thickness,
-            rect.width,
-            thickness,
-        ),
-        color,
-        1.0,
-    );
-    scene.push_block(
-        Rect::new(
-            rect.x,
-            rect.y + thickness,
-            thickness,
-            (rect.height - 2.0 * thickness).max(0.0),
-        ),
-        color,
-        1.0,
-    );
-    scene.push_block(
-        Rect::new(
-            rect.x + rect.width - thickness,
-            rect.y + thickness,
-            thickness,
-            (rect.height - 2.0 * thickness).max(0.0),
-        ),
+        Rect::new(rect.x, rect.y, thickness, rect.height.min(40.0)),
         color,
         1.0,
     );
@@ -2506,7 +2498,10 @@ fn tooltip_scene(
     let mut scene = UiScene::default();
     let text = match target {
         ChromeTarget::NewTab => "New tab",
-        ChromeTarget::CloseActive => "Close pane",
+        ChromeTarget::ActivateTab(_) => "Activate tab",
+        ChromeTarget::CloseTab(_) => "Close tab",
+        ChromeTarget::SplitHorizontal => "Split left/right (Cmd+D)",
+        ChromeTarget::SplitVertical => "Split top/bottom (Cmd+Shift+D)",
         ChromeTarget::ToggleSshDrawer => "Toggle SSH drawer",
         ChromeTarget::OpenConfigDirectory => "Open config directory",
     };
