@@ -79,9 +79,18 @@ pub struct FontConfig {
 
 impl FontConfig {
     pub fn from_terminal_config(config: &TerminalConfig) -> Self {
+        Self::from_terminal_config_at_scale(config, 1.0)
+    }
+
+    pub fn from_terminal_config_at_scale(config: &TerminalConfig, scale_factor: f32) -> Self {
         let normal = FontDescription {
             family: config.font_family.clone(),
             style: None,
+        };
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
         };
 
         Self {
@@ -91,9 +100,20 @@ impl FontConfig {
             italic: SecondaryFontDescription::default(),
             bold: SecondaryFontDescription::default(),
             normal,
-            size: Size::new(f32::from(config.font_size)),
+            size: Size::new(f32::from(config.font_size)).scale(scale_factor),
             builtin_box_drawing: true,
         }
+    }
+
+    pub fn from_ui_config_at_scale(config: &TerminalConfig, scale_factor: f32) -> Self {
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        let mut font = Self::from_terminal_config_at_scale(config, scale_factor);
+        font.size = Size::new(14.0).scale(scale_factor);
+        font
     }
 
     pub fn size(&self) -> Size {
@@ -120,5 +140,36 @@ impl FontConfig {
 impl Default for FontConfig {
     fn default() -> Self {
         Self::from_terminal_config(&TerminalConfig::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_font_size_scales_for_retina() {
+        let config = TerminalConfig {
+            font_size: 16,
+            ..TerminalConfig::default()
+        };
+
+        let font = FontConfig::from_terminal_config_at_scale(&config, 2.0);
+
+        assert_eq!(font.size().as_pt(), 32.0);
+    }
+
+    #[test]
+    fn ui_font_size_is_independent_from_terminal_font_size() {
+        let config = TerminalConfig {
+            font_size: 24,
+            ..TerminalConfig::default()
+        };
+
+        let terminal_font = FontConfig::from_terminal_config_at_scale(&config, 2.0);
+        let ui_font = FontConfig::from_ui_config_at_scale(&config, 2.0);
+
+        assert_eq!(terminal_font.size().as_pt(), 48.0);
+        assert_eq!(ui_font.size().as_pt(), 28.0);
     }
 }

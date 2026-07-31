@@ -62,7 +62,7 @@ impl Default for TerminalConfig {
         Self {
             scrollback_lines: 10_000,
             font_family: "Menlo".into(),
-            font_size: 15,
+            font_size: 16,
         }
     }
 }
@@ -204,6 +204,16 @@ pub fn load_config(path: &Path) -> Result<AppConfig, AetherError> {
     Ok(config)
 }
 
+pub fn load_or_create_config(path: &Path) -> Result<AppConfig, AetherError> {
+    if path.exists() {
+        return load_config(path);
+    }
+
+    let config = AppConfig::default();
+    save_config(path, &config)?;
+    Ok(config)
+}
+
 pub fn save_config(path: &Path, config: &AppConfig) -> Result<(), AetherError> {
     config.validate()?;
     let contents = toml::to_string_pretty(config).map_err(|error| {
@@ -235,7 +245,7 @@ mod tests {
         let config = AppConfig::default();
 
         assert_eq!(config.terminal.scrollback_lines, 10_000);
-        assert_eq!(config.terminal.font_size, 15);
+        assert_eq!(config.terminal.font_size, 16);
         assert_eq!(config.theme.opacity_percent, 100);
         assert_eq!(config.ssh.server_alive_interval_secs, 15);
         assert_eq!(config.ssh.server_alive_count_max, 3);
@@ -260,6 +270,49 @@ mod tests {
         let path = dir.path().join("config.toml");
 
         assert_eq!(load_config(&path).unwrap(), AppConfig::default());
+    }
+
+    #[test]
+    fn load_or_create_config_writes_an_editable_default_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        let config = load_or_create_config(&path).unwrap();
+
+        assert_eq!(config, AppConfig::default());
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(contents.contains("font_family = \"Menlo\""));
+        assert!(contents.contains("font_size = 16"));
+        assert!(contents.contains("background = \"#1e1e1e\""));
+    }
+
+    #[test]
+    fn load_or_create_config_preserves_existing_customization() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            r##"
+                [terminal]
+                font_family = "JetBrains Mono"
+                font_size = 18
+
+                [theme]
+                background = "#101418"
+            "##,
+        )
+        .unwrap();
+
+        let config = load_or_create_config(&path).unwrap();
+
+        assert_eq!(config.terminal.font_family, "JetBrains Mono");
+        assert_eq!(config.terminal.font_size, 18);
+        assert_eq!(config.theme.background, "#101418");
+        assert!(
+            std::fs::read_to_string(path)
+                .unwrap()
+                .contains("JetBrains Mono")
+        );
     }
 
     #[test]

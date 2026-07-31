@@ -3,7 +3,7 @@ use std::process::Command;
 
 use aether_core::AetherError;
 
-pub fn open_directory(path: &Path) -> Result<(), AetherError> {
+pub fn open_path(path: &Path) -> Result<(), AetherError> {
     let (program, args): (&str, Vec<String>) = if cfg!(target_os = "macos") {
         ("/usr/bin/open", vec![path.display().to_string()])
     } else if cfg!(target_os = "windows") {

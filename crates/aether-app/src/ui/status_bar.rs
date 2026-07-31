@@ -18,6 +18,7 @@ pub fn build(
     let mut scene = UiScene::default();
     let bg = shift_color(theme.background, 12);
     let fg = theme.foreground;
+    let scale = geometry.scale_factor;
     scene.push_block(geometry.status_bar, bg, 1.0);
 
     let mut segments = Vec::new();
@@ -48,7 +49,13 @@ pub fn build(
     }
 
     scene.push_label(
-        label_point(geometry.status_bar, cell_width, cell_height, 10.0, 4.0),
+        label_point(
+            geometry.status_bar,
+            cell_width,
+            cell_height,
+            12.0 * scale,
+            7.0 * scale,
+        ),
         segments.join(" | "),
         fg,
         bg,

@@ -13,12 +13,15 @@ use glutin::context::PossiblyCurrentContext;
 use glutin::prelude::*;
 use glutin::surface::{GlSurface, Surface, WindowSurface};
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
+
+#[cfg(target_os = "macos")]
+use winit::platform::macos::WindowAttributesExtMacOS;
 
 use aether_core::config::AppConfig;
 use aether_core::event::CoreEvent;
@@ -34,7 +37,7 @@ use crate::benchmark::BenchmarkRuntime;
 use crate::event::{AppEvent, TerminalMatchState};
 use crate::geometry::{
     ChromeTarget, DEFAULT_PADDING_X, DEFAULT_PADDING_Y, DEFAULT_WINDOW_HEIGHT,
-    DEFAULT_WINDOW_WIDTH, SPLIT_DIVIDER_WIDTH, Size, UiGeometry, terminal_rect,
+    DEFAULT_WINDOW_WIDTH, SPLIT_DIVIDER_WIDTH, Size, UiGeometry, pane_close_button,
 };
 use crate::input::keyboard::terminal_key_bytes;
 use crate::input::mouse::{cell_side, mouse_report, viewport_point};
@@ -64,9 +67,33 @@ struct MouseUiState {
     last_click_at: Option<Instant>,
     last_click_button: Option<MouseButton>,
     last_click_kind: Option<ClickKind>,
+    titlebar_last_click_at: Option<Instant>,
+    titlebar_last_click_kind: Option<ClickKind>,
     left_button_pressed: bool,
     middle_button_pressed: bool,
     right_button_pressed: bool,
+}
+
+impl MouseUiState {
+    fn register_titlebar_click_at(&mut self, now: Instant) -> ClickKind {
+        let elapsed = self
+            .titlebar_last_click_at
+            .map(|instant| now.saturating_duration_since(instant))
+            .unwrap_or(CLICK_THRESHOLD + Duration::from_millis(1));
+        let next_kind = if elapsed < CLICK_THRESHOLD {
+            match self.titlebar_last_click_kind.unwrap_or(ClickKind::Single) {
+                ClickKind::Single => ClickKind::Double,
+                ClickKind::Double => ClickKind::Triple,
+                ClickKind::Triple => ClickKind::Single,
+            }
+        } else {
+            ClickKind::Single
+        };
+
+        self.titlebar_last_click_at = Some(now);
+        self.titlebar_last_click_kind = Some(next_kind);
+        next_kind
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,11 +133,15 @@ pub struct AetherApp {
     surface: Option<Surface<WindowSurface>>,
     context: Option<PossiblyCurrentContext>,
     glyph_cache: Option<GlyphCache>,
+    ui_glyph_cache: Option<GlyphCache>,
     config: AppConfig,
     theme: Theme,
     font: FontConfig,
+    ui_font: FontConfig,
     cell_width: Option<f32>,
     cell_height: Option<f32>,
+    ui_cell_width: Option<f32>,
+    ui_cell_height: Option<f32>,
     pane_sizes: HashMap<PaneId, alacritty_terminal::event::WindowSize>,
     clipboard: Option<ClipboardContext>,
     modifiers: ModifiersState,
@@ -145,6 +176,7 @@ impl AetherApp {
         startup_errors: Vec<String>,
     ) -> Self {
         let font = FontConfig::from_terminal_config(&config.terminal);
+        let ui_font = FontConfig::from_ui_config_at_scale(&config.terminal, 1.0);
         let theme = Theme::from_config(&config.theme);
 
         Self {
@@ -162,11 +194,15 @@ impl AetherApp {
             surface: None,
             context: None,
             glyph_cache: None,
+            ui_glyph_cache: None,
             config,
             theme,
             font,
+            ui_font,
             cell_width: None,
             cell_height: None,
+            ui_cell_width: None,
+            ui_cell_height: None,
             pane_sizes: HashMap::new(),
             clipboard: ClipboardContext::new().ok(),
             modifiers: ModifiersState::default(),
@@ -192,10 +228,15 @@ impl AetherApp {
         if self.window.is_none() {
             let attributes = Window::default_attributes()
                 .with_title("Aether")
-                .with_inner_size(PhysicalSize::new(
-                    DEFAULT_WINDOW_WIDTH as u32,
-                    DEFAULT_WINDOW_HEIGHT as u32,
+                .with_inner_size(LogicalSize::new(
+                    f64::from(DEFAULT_WINDOW_WIDTH),
+                    f64::from(DEFAULT_WINDOW_HEIGHT),
                 ));
+            #[cfg(target_os = "macos")]
+            let attributes = attributes
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true);
             let window = event_loop
                 .create_window(attributes)
                 .map_err(|error| error.to_string())?;
@@ -207,10 +248,19 @@ impl AetherApp {
             && self.surface.is_some()
             && self.context.is_some()
             && self.glyph_cache.is_some()
+            && self.ui_glyph_cache.is_some()
         {
             self.renderer_state = RendererState::Ready;
             return Ok(());
         }
+
+        let scale_factor = self
+            .window
+            .as_ref()
+            .ok_or_else(|| "window missing".to_string())?
+            .scale_factor() as f32;
+        self.font = FontConfig::from_terminal_config_at_scale(&self.config.terminal, scale_factor);
+        self.ui_font = FontConfig::from_ui_config_at_scale(&self.config.terminal, scale_factor);
 
         let window = self
             .window
@@ -248,12 +298,22 @@ impl AetherApp {
         let rasterizer = Rasterizer::new().map_err(|error| error.to_string())?;
         let mut glyph_cache =
             GlyphCache::new(rasterizer, &self.font).map_err(|error| error.to_string())?;
-        renderer.with_loader(|mut api| glyph_cache.reset_glyph_cache(&mut api));
+        let ui_rasterizer = Rasterizer::new().map_err(|error| error.to_string())?;
+        let mut ui_glyph_cache =
+            GlyphCache::new(ui_rasterizer, &self.ui_font).map_err(|error| error.to_string())?;
+        renderer.with_loader(|mut api| {
+            glyph_cache.reset_glyph_cache(&mut api);
+            ui_glyph_cache.reset_glyph_cache(&mut api);
+        });
 
         let metrics = glyph_cache.font_metrics();
         let (cell_width, cell_height) = compute_cell_size(&self.font, &metrics);
         self.cell_width = Some(cell_width);
         self.cell_height = Some(cell_height);
+        let ui_metrics = ui_glyph_cache.font_metrics();
+        let (ui_cell_width, ui_cell_height) = compute_cell_size(&self.ui_font, &ui_metrics);
+        self.ui_cell_width = Some(ui_cell_width);
+        self.ui_cell_height = Some(ui_cell_height);
 
         renderer.clear(self.theme.background, self.theme.opacity);
         surface
@@ -264,6 +324,7 @@ impl AetherApp {
         self.surface = Some(surface);
         self.context = Some(context);
         self.glyph_cache = Some(glyph_cache);
+        self.ui_glyph_cache = Some(ui_glyph_cache);
         self.renderer_state = RendererState::Ready;
 
         self.spawn_visible_terminals()?;
@@ -344,30 +405,27 @@ impl AetherApp {
 
     fn window_geometry(&self) -> Option<UiGeometry> {
         let window = self.window.as_ref()?;
-        Some(UiGeometry::compute_with_tabs(
+        Some(UiGeometry::compute_scaled(
             Size::new(
                 window.inner_size().width as f32,
                 window.inner_size().height as f32,
             ),
             self.ssh_drawer_open,
             self.workspace.tabs.len(),
+            window.scale_factor() as f32,
         ))
     }
 
     fn pane_rects(&self) -> Option<HashMap<PaneId, Rect>> {
-        let window = self.window.as_ref()?;
-        let bounds = terminal_rect(
-            window.inner_size().width as f32,
-            window.inner_size().height as f32,
-        );
+        let bounds = self.window_geometry()?.terminal_area;
         let tab = self.workspace.active_tab()?;
         Some(tab.root.pane_rects(bounds))
     }
 
     fn window_size_info(&self) -> Option<SizeInfo> {
         let geometry = self.window_geometry()?;
-        let cell_width = self.cell_width?;
-        let cell_height = self.cell_height?;
+        let cell_width = self.ui_cell_width?;
+        let cell_height = self.ui_cell_height?;
         Some(SizeInfo::new(
             geometry.window.width,
             geometry.window.height,
@@ -383,13 +441,14 @@ impl AetherApp {
         let rect = rects.get(&pane)?;
         let cell_width = self.cell_width?;
         let cell_height = self.cell_height?;
+        let scale_factor = self.window_geometry()?.scale_factor;
         Some(SizeInfo::new(
             rect.width,
             rect.height,
             cell_width,
             cell_height,
-            DEFAULT_PADDING_X,
-            DEFAULT_PADDING_Y,
+            DEFAULT_PADDING_X * scale_factor,
+            DEFAULT_PADDING_Y * scale_factor,
         ))
     }
 
@@ -442,6 +501,7 @@ impl AetherApp {
         self.surface = None;
         self.context = None;
         self.glyph_cache = None;
+        self.ui_glyph_cache = None;
     }
 
     fn enter_renderer_reinitializing(&mut self, reason: impl Into<String>) {
@@ -463,11 +523,8 @@ impl AetherApp {
         self.request_redraw();
     }
 
-    fn open_config_directory(&mut self) -> Result<(), String> {
-        let Some(config_dir) = self.paths.config.parent() else {
-            return Err("config directory unavailable".into());
-        };
-        platform::open_directory(config_dir).map_err(|error| error.to_string())
+    fn open_config_file(&mut self) -> Result<(), String> {
+        platform::open_path(&self.paths.config).map_err(|error| error.to_string())
     }
 
     fn dismiss_error_overlay(&mut self) {
@@ -782,13 +839,13 @@ impl AetherApp {
         };
 
         if button == MouseButton::Left && state == ElementState::Pressed {
-            if let Some(target) = self
-                .window_geometry()
-                .and_then(|geometry| geometry.hit_target(x, y, self.workspace.tabs.len()))
+            let geometry = self.window_geometry();
+            if let Some(target) =
+                geometry.and_then(|geometry| geometry.hit_target(x, y, self.workspace.tabs.len()))
             {
                 match target {
                     ChromeTarget::OpenConfigDirectory => {
-                        self.open_config_directory()?;
+                        self.open_config_file()?;
                     }
                     ChromeTarget::NewTab => {
                         self.perform_shortcut(ShortcutAction::NewLocalTab)?;
@@ -813,6 +870,22 @@ impl AetherApp {
                         self.perform_shortcut(ShortcutAction::ToggleSshDrawer)?;
                     }
                 }
+                return Ok(());
+            }
+
+            if geometry.is_some_and(|geometry| {
+                geometry.is_titlebar_background(x, y, self.workspace.tabs.len())
+            }) {
+                if self.mouse_ui.register_titlebar_click_at(Instant::now()) == ClickKind::Double {
+                    if let Some(window) = &self.window {
+                        window.set_maximized(!window.is_maximized());
+                    }
+                }
+                return Ok(());
+            }
+
+            if let Some(pane) = self.pane_close_at_position(x, y) {
+                self.apply_workspace_action(WorkspaceAction::ClosePane(pane))?;
                 return Ok(());
             }
         }
@@ -1349,7 +1422,7 @@ impl AetherApp {
             PaneActionKind::ClosePane => {
                 self.apply_workspace_action(WorkspaceAction::ClosePane(pane))
             }
-            PaneActionKind::OpenConfigDirectory => self.open_config_directory(),
+            PaneActionKind::OpenConfigDirectory => self.open_config_file(),
             PaneActionKind::Connect => {
                 self.connect_exited_pane(pane);
                 Ok(())
@@ -1432,6 +1505,17 @@ impl AetherApp {
             .map(|button| button.action)
     }
 
+    fn pane_close_at_position(&self, x: f32, y: f32) -> Option<PaneId> {
+        let rects = self.pane_rects()?;
+        if rects.len() <= 1 {
+            return None;
+        }
+        let scale_factor = self.window_geometry()?.scale_factor;
+        rects.into_iter().find_map(|(pane, rect)| {
+            point_in_rect(pane_close_button(rect, scale_factor), x, y).then_some(pane)
+        })
+    }
+
     fn default_pane_action(&self, pane: PaneId) -> Option<PaneActionKind> {
         let state = self.workspace.panes.get(&pane)?;
         match (&state.state, &state.spec) {
@@ -1490,8 +1574,8 @@ impl AetherApp {
 
     fn build_ui_scene(&self, geometry: &UiGeometry, pane_rects: &HashMap<PaneId, Rect>) -> UiScene {
         let mut scene = UiScene::default();
-        let cell_width = self.cell_width.unwrap_or(1.0);
-        let cell_height = self.cell_height.unwrap_or(1.0);
+        let cell_width = self.ui_cell_width.unwrap_or(1.0);
+        let cell_height = self.ui_cell_height.unwrap_or(1.0);
 
         scene.extend(tab_bar::build(
             geometry,
@@ -1538,7 +1622,21 @@ impl AetherApp {
                 active,
                 self.theme.palette[4],
                 pane_rects.len(),
+                geometry.scale_factor,
             ));
+        }
+
+        if pane_rects.len() > 1 {
+            for rect in pane_rects.values().copied() {
+                scene.extend(pane_close_scene(
+                    rect,
+                    self.theme.background,
+                    self.theme.foreground,
+                    cell_width,
+                    cell_height,
+                    geometry.scale_factor,
+                ));
+            }
         }
 
         for (pane, rect) in pane_rects {
@@ -1688,6 +1786,10 @@ impl AetherApp {
             .glyph_cache
             .as_mut()
             .ok_or_else(|| "glyph cache missing".to_string())?;
+        let ui_glyph_cache = self
+            .ui_glyph_cache
+            .as_mut()
+            .ok_or_else(|| "UI glyph cache missing".to_string())?;
         let surface = self
             .surface
             .as_ref()
@@ -1778,7 +1880,7 @@ impl AetherApp {
 
         Self::draw_scene(
             renderer,
-            glyph_cache,
+            ui_glyph_cache,
             &ui_size_info,
             geometry.window,
             framebuffer.width as f32,
@@ -2418,19 +2520,60 @@ fn disconnect_reason_detail(reason: &DisconnectReason) -> String {
     }
 }
 
-fn active_pane_scene(rect: Rect, color: crate::render::content::Rgb, pane_count: usize) -> UiScene {
+fn active_pane_scene(
+    rect: Rect,
+    color: crate::render::content::Rgb,
+    pane_count: usize,
+    scale_factor: f32,
+) -> UiScene {
     if pane_count <= 1 || rect.width <= 0.0 || rect.height <= 0.0 {
         return UiScene::default();
     }
 
     let mut scene = UiScene::default();
-    let thickness = SPLIT_DIVIDER_WIDTH.max(2.0);
+    let thickness = (SPLIT_DIVIDER_WIDTH * scale_factor).max(2.0 * scale_factor);
     scene.push_block(
-        Rect::new(rect.x, rect.y, thickness, rect.height.min(40.0)),
+        Rect::new(
+            rect.x,
+            rect.y,
+            thickness,
+            rect.height.min(40.0 * scale_factor),
+        ),
         color,
         1.0,
     );
     scene
+}
+
+fn pane_close_scene(
+    pane: Rect,
+    background: crate::render::content::Rgb,
+    foreground: crate::render::content::Rgb,
+    cell_width: f32,
+    cell_height: f32,
+    scale_factor: f32,
+) -> UiScene {
+    let mut scene = UiScene::default();
+    let button = pane_close_button(pane, scale_factor);
+    let button_bg = crate::ui::shift_color(background, 20);
+    scene.push_block(button, button_bg, 0.96);
+    scene.push_label(
+        crate::ui::label_point(
+            button,
+            cell_width,
+            cell_height,
+            10.0 * scale_factor,
+            6.0 * scale_factor,
+        ),
+        "x",
+        foreground,
+        button_bg,
+    );
+    scene
+}
+
+fn point_in_rect(rect: Rect, x: f32, y: f32) -> bool {
+    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height
 }
 
 fn error_overlay_scene(
@@ -2503,22 +2646,45 @@ fn tooltip_scene(
         ChromeTarget::SplitHorizontal => "Split left/right (Cmd+D)",
         ChromeTarget::SplitVertical => "Split top/bottom (Cmd+Shift+D)",
         ChromeTarget::ToggleSshDrawer => "Toggle SSH drawer",
-        ChromeTarget::OpenConfigDirectory => "Open config directory",
+        ChromeTarget::OpenConfigDirectory => "Open config file",
     };
     let (cursor_x, cursor_y) = cursor;
     let (cell_width, cell_height) = cell_size;
-    let width = (text.len() as f32 * cell_width + 16.0).max(80.0);
-    let height = 24.0;
-    let x = (cursor_x + 14.0).min((geometry.window.width - width - 8.0).max(0.0));
-    let y = (cursor_y + 14.0).min((geometry.window.height - height - 8.0).max(0.0));
+    let scale = geometry.scale_factor;
+    let width = (text.len() as f32 * cell_width + 16.0 * scale).max(80.0 * scale);
+    let height = 28.0 * scale;
+    let x = (cursor_x + 14.0 * scale).min((geometry.window.width - width - 8.0 * scale).max(0.0));
+    let y = (cursor_y + 14.0 * scale).min((geometry.window.height - height - 8.0 * scale).max(0.0));
     let rect = Rect::new(x, y, width, height);
 
     scene.push_block(rect, background, 1.0);
     scene.push_label(
-        crate::ui::label_point(rect, cell_width, cell_height, 8.0, 6.0),
+        crate::ui::label_point(rect, cell_width, cell_height, 8.0 * scale, 6.0 * scale),
         text,
         foreground,
         background,
     );
     scene
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titlebar_clicks_do_not_share_terminal_click_sequence() {
+        let now = Instant::now();
+        let mut state = MouseUiState {
+            last_click_at: Some(now),
+            last_click_button: Some(MouseButton::Left),
+            last_click_kind: Some(ClickKind::Single),
+            ..MouseUiState::default()
+        };
+
+        assert_eq!(state.register_titlebar_click_at(now), ClickKind::Single);
+        assert_eq!(
+            state.register_titlebar_click_at(now + Duration::from_millis(100)),
+            ClickKind::Double
+        );
+    }
 }

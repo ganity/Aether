@@ -15,7 +15,7 @@ pub mod workspace;
 
 pub use config::{
     AppConfig, AppPaths, ReconnectConfig, SshRuntimeConfig, TerminalConfig, ThemeConfig,
-    load_config, save_config,
+    load_config, load_or_create_config, save_config,
 };
 pub use error::AetherError;
 pub use ids::{IdAllocator, PaneId, TabId};

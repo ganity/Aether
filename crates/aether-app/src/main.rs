@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use crate::benchmark::{BenchmarkRuntime, build_workspace, parse_benchmark_args};
 use aether_core::terminal::default_local_spec;
 use aether_core::{
-    AppConfig, AppPaths, ConnectionsFile, Workspace, WorkspaceStore, discover_hosts, load_config,
-    load_connections,
+    AppConfig, AppPaths, ConnectionsFile, Workspace, WorkspaceStore, discover_hosts,
+    load_connections, load_or_create_config,
 };
 use crossbeam_channel::unbounded;
 use directories::BaseDirs;
@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn load_config_or_default(paths: &AppPaths, startup_errors: &mut Vec<String>) -> AppConfig {
-    match load_config(&paths.config) {
+    match load_or_create_config(&paths.config) {
         Ok(config) => config,
         Err(error) => {
             startup_errors.push(error.to_string());

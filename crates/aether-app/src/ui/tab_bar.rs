@@ -19,11 +19,18 @@ pub fn build(
     let button_bg = shift_color(theme.background, 18);
     let fg = theme.foreground;
     let accent = theme.palette[4];
+    let scale = geometry.scale_factor;
 
     scene.push_block(geometry.tab_bar, bar_bg, 1.0);
     scene.push_block(geometry.new_tab_button, button_bg, 1.0);
     scene.push_label(
-        label_point(geometry.new_tab_button, cell_width, cell_height, 10.0, 6.0),
+        label_point(
+            geometry.new_tab_button,
+            cell_width,
+            cell_height,
+            15.0 * scale,
+            11.0 * scale,
+        ),
         "+",
         fg,
         button_bg,
@@ -34,6 +41,7 @@ pub fn build(
         button_bg,
         fg,
         true,
+        scale,
     );
     push_split_button(
         &mut scene,
@@ -41,6 +49,7 @@ pub fn build(
         button_bg,
         fg,
         false,
+        scale,
     );
 
     for ((index, tab), item) in workspace
@@ -56,28 +65,40 @@ pub fn build(
             scene.push_block(
                 aether_core::Rect::new(
                     item.rect.x,
-                    item.rect.y + item.rect.height - 2.0,
+                    item.rect.y + item.rect.height - 2.0 * scale,
                     item.rect.width,
-                    2.0,
+                    2.0 * scale,
                 ),
                 accent,
                 1.0,
             );
         }
         scene.push_label(
-            label_point(item.rect, cell_width, cell_height, 12.0, 8.0),
+            label_point(
+                item.rect,
+                cell_width,
+                cell_height,
+                14.0 * scale,
+                14.0 * scale,
+            ),
             tab_label(
                 workspace,
                 tab,
                 index,
-                (item.rect.width - item.close_button.width - 12.0).max(0.0),
+                (item.rect.width - item.close_button.width - 12.0 * scale).max(0.0),
                 cell_width,
             ),
             fg,
             color,
         );
         scene.push_label(
-            label_point(item.close_button, cell_width, cell_height, 7.0, 4.0),
+            label_point(
+                item.close_button,
+                cell_width,
+                cell_height,
+                9.0 * scale,
+                6.0 * scale,
+            ),
             "x",
             fg,
             color,
@@ -93,15 +114,16 @@ fn push_split_button(
     background: crate::render::content::Rgb,
     foreground: crate::render::content::Rgb,
     left_right: bool,
+    scale: f32,
 ) {
     scene.push_block(rect, background, 1.0);
     let frame = aether_core::Rect::new(
-        rect.x + 8.0,
-        rect.y + 8.0,
-        rect.width - 16.0,
-        rect.height - 16.0,
+        rect.x + 10.0 * scale,
+        rect.y + 10.0 * scale,
+        rect.width - 20.0 * scale,
+        rect.height - 20.0 * scale,
     );
-    let stroke = 1.5;
+    let stroke = 1.5 * scale;
     scene.push_block(
         aether_core::Rect::new(frame.x, frame.y, frame.width, stroke),
         foreground,
