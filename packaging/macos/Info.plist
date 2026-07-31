@@ -8,6 +8,8 @@
   <string>aether-app</string>
   <key>CFBundleIdentifier</key>
   <string>dev.aether.terminal</string>
+  <key>CFBundleIconFile</key>
+  <string>Aether.icns</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

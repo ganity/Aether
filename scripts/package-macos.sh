@@ -18,6 +18,7 @@ mkdir -p "$macos" "$resources"
 
 cp "$ROOT/target/release/aether-app" "$macos/aether-app"
 cp "$ROOT/packaging/macos/Info.plist" "$contents/Info.plist"
+cp "$ROOT/packaging/macos/Aether.icns" "$resources/Aether.icns"
 cp "$ROOT/LICENSE" "$resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$resources/THIRD_PARTY_NOTICES.md"
 
